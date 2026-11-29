@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parent
 
 def test_python_files_parse():
     for p in ROOT.rglob('*.py'):
