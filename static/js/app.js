@@ -2,31 +2,33 @@
 (() => {
   'use strict';
 
-  const $ = (selector, root = document) =>
-    root.querySelector(selector);
-
-  const $$ = (selector, root = document) =>
-    [...root.querySelectorAll(selector)];
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
   const csrf = () =>
     $('meta[name="csrf-token"]')?.content ||
     $('input[name="csrf_token"]')?.value ||
+    window.VANTA?.csrf ||
     '';
 
   const notify = message => {
-    const toast = $('#toast') || $('#notification');
-    if (toast) {
-      toast.textContent = message;
-      toast.hidden = false;
-    } else {
-      console.info('[VANTA]', message);
-    }
+    const toast = $('#toast');
+    if (!toast) return;
+    toast.textContent = message;
+    toast.classList.add('show');
+    toast.hidden = false;
+    clearTimeout(notify.timer);
+    notify.timer = setTimeout(() => {
+      toast.classList.remove('show');
+    }, 3500);
   };
 
   async function request(url, options = {}) {
     const headers = {
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      'X-CSRF-Token': csrf(),
+      ...(options.method && options.method !== 'GET'
+        ? { 'X-CSRF-Token': csrf() }
+        : {}),
       ...options.headers
     };
 
@@ -45,106 +47,95 @@
     return data;
   }
 
-  function getOptions() {
+  function options() {
     return {
-      mode: $('#downloadMode')?.value || 'video',
+      mode: $('#mode')?.value || 'video',
       quality: $('#quality')?.value || 'best',
       fps: $('#fps')?.value || 'best',
-      preset:$('#enginePreset').value || 'balanced',
-      allow_fallback: $('#allowFallback')?.checked || false
+      preset: $('#enginePreset')?.value || 'balanced',
+      allow_fallback: $('#fallback')?.checked || false
     };
   }
 
-  async function inspect(url) {
-    if (!url?.trim()) throw new Error('bağlantı gir');
-
-    return request('/api/inspect', {
-      method: 'POST',
-      body: JSON.stringify({ url: url.trim() })
-    });
+  function getUrl() {
+    return $('#urlInput')?.value?.trim() || '';
   }
 
-  async function download(url, overrides = {}) {
-    if (!url?.trim()) throw new Error('bağlantı gir');
+  async function inspect(url = getUrl()) {
+    if (!url) throw new Error('önce bağlantı gir');
 
-    return request('/api/download', {
+    const result = await request('/api/inspect', {
       method: 'POST',
-      body: JSON.stringify({
-        url: url.trim(),
-        ...getOptions(),
-        ...overrides
-      })
+      body: JSON.stringify({ url })
     });
-  }
 
-  async function batchDownload(urls, overrides = {}) {
-    const uniqueUrls = [...new Set(
-      urls.map(url => String(url).trim()).filter(Boolean)
-    )];
+    const panel = $('#inspectPanel');
+    if (panel) {
+      panel.classList.remove('hidden');
+      panel.replaceChildren();
 
-    if (!uniqueUrls.length || uniqueUrls.length > 6) {
-      throw new Error('1-6 farklı bağlantı gir');
+      const title = document.createElement('b');
+      title.textContent = result.title || 'Bağlantı analiz edildi';
+
+      const detail = document.createElement('p');
+      detail.textContent = [
+        result.duration ? `Süre: ${result.duration}` : '',
+        result.uploader ? `Kanal: ${result.uploader}` : '',
+        result.formats ? `Format sayısı: ${result.formats.length}` : ''
+      ].filter(Boolean).join(' · ');
+
+      panel.append(title, detail);
     }
 
-    return request('/api/download/batch', {
+    document.dispatchEvent(
+      new CustomEvent('vanta:inspect', { detail: result })
+    );
+
+    return result;
+  }
+
+  async function download(url = getUrl(), overrides = {}) {
+    if (!url) throw new Error('önce bağlantı gir');
+
+    const result = await request('/api/download', {
       method: 'POST',
       body: JSON.stringify({
-        urls: uniqueUrls,
-        ...getOptions(),
+        url,
+        ...options(),
         ...overrides
       })
     });
+
+    await loadTasks();
+    notify('indirme kuyruğa eklendi');
+    return result;
+  }
+
+  async function batchDownload(urls) {
+    const unique = [...new Set(
+      urls.map(x => String(x).trim()).filter(Boolean)
+    )];
+
+    if (!unique.length) throw new Error('bağlantı listesi boş');
+    if (unique.length > 6) throw new Error('en fazla 6 bağlantı girebilirsin');
+
+    const result = await request('/api/download/batch', {
+      method: 'POST',
+      body: JSON.stringify({
+        urls: unique,
+        ...options()
+      })
+    });
+
+    await loadTasks();
+    notify(`${result.count || unique.length} görev kuyruğa eklendi`);
+    return result;
   }
 
   async function loadTasks() {
-    return request('/api/tasks');
-  }
-
-  async function loadAnalytics() {
-    return request('/api/analytics');
-  }
-
-  async function loadPresets() {
-    return request('/api/presets');
-  }
-
-  async function loadProfile() {
-    return request('/api/me');
-  }
-
-  function mediaUrl(filename) {
-    return '/media/' + encodeURIComponent(filename);
-  }
-
-  function downloadUrl(filename) {
-    return '/download/' + encodeURIComponent(filename);
-  }
-
-  function connectTaskStream(onUpdate) {
-    if (!('EventSource' in window)) return null;
-
-    const stream = new EventSource('/api/tasks/stream');
-
-    stream.onmessage = event => {
-      try {
-        const data = JSON.parse(event.data);
-        document.dispatchEvent(
-          new CustomEvent('vanta:tasks', { detail: data })
-        );
-
-        if (typeof onUpdate === 'function') {
-          onUpdate(data);
-        }
-      } catch (error) {
-        console.error('Görev verisi okunamadı:', error);
-      }
-    };
-
-    stream.onerror = () => {
-      console.warn('Görev bağlantısı yeniden kuruluyor.');
-    };
-
-    return stream;
+    const data = await request('/api/tasks');
+    renderTasks(data);
+    return data;
   }
 
   function renderTasks(data) {
@@ -153,146 +144,372 @@
 
     container.replaceChildren();
 
-    for (const task of data.tasks) {
-      const item = document.createElement('div');
+    data.tasks.forEach(task => {
+      const item = document.createElement('article');
       item.className = 'task-item';
 
       const title = document.createElement('span');
-      title.textContent = task.filename || task.url || task.id || 'görev';
+      title.className = 'task-title';
+      title.textContent = task.filename || task.title || task.url || 'indirme görevi';
 
       const status = document.createElement('span');
+      status.className = 'task-status';
       status.textContent = task.status || 'bekliyor';
 
       item.append(title, status);
 
-      if (task.filename) {
+      if (task.progress !== undefined) {
+        const progress = document.createElement('progress');
+        progress.max = 100;
+        progress.value = Number(task.progress) || 0;
+        item.append(progress);
+      }
+
+      if (task.filename && task.status === 'done') {
         const link = document.createElement('a');
-        link.href = downloadUrl(task.filename);
-        link.textContent = 'indir';
+        link.href = '/download/' + encodeURIComponent(task.filename);
+        link.textContent = 'dosyayı indir';
+        link.className = 'task-download';
         item.append(link);
       }
 
-      container.append(item);
-    }
-  }
-
-  document.addEventListener('submit', async event => {
-    const form = event.target;
-
-    if (form.matches('[data-vanta-inspect]')) {
-      event.preventDefault();
-
-      try {
-        const url = $('#url', form)?.value || '';
-        const result = await inspect(url);
-
-        document.dispatchEvent(
-          new CustomEvent('vanta:inspect', { detail: result })
-        );
-
-        notify('bağlantı incelendi');
-      } catch (error) {
-        notify(error.message);
-      }
-    }
-
-    if (form.matches('[data-vanta-download]')) {
-      event.preventDefault();
-
-      try {
-        const url = $('#url', form)?.value ||
-          $('[name="url"]', form)?.value || '';
-
-        await download(url);
-        notify('indirme kuyruğa eklendi');
-      } catch (error) {
-        notify(error.message);
-      }
-    }
-
-    if (form.matches('[data-vanta-batch]')) {
-      event.preventDefault();
-
-      try {
-        const urls = ($('#batchUrls', form)?.value || '')
-          .split(/\r?\n/);
-
-        const result = await batchDownload(urls);
-        notify(`${result.count || result.ids?.length || 0} görev eklendi`);
-      } catch (error) {
-        notify(error.message);
-      }
-    }
-  });
-
-  document.addEventListener('click', async event => {
-    const button = event.target.closest('[data-vanta-action]');
-    if (!button) return;
-
-    try {
-      switch (button.dataset.vantaAction) {
-        case 'inspect':
-          await inspect($('#url')?.value || '');
-          notify('bağlantı incelendi');
-          break;
-
-        case 'download':
-          await download($('#url')?.value || '');
-          notify('indirme kuyruğa eklendi');
-          break;
-
-        case 'tasks':
-          renderTasks(await loadTasks());
-          break;
-
-        case 'analytics': {
-          const data = await loadAnalytics();
-          document.dispatchEvent(
-            new CustomEvent('vanta:analytics', { detail: data })
-          );
-          break;
-        }
-
-        case 'presets': {
-          const data = await loadPresets();
-          document.dispatchEvent(
-            new CustomEvent('vanta:presets', { detail: data })
-          );
-          break;
-        }
-
-        case 'notifications':
-          if ('Notification' in window) {
-            await Notification.requestPermission();
+      if (task.status === 'queued' || task.status === 'running' ||
+          task.status === 'retrying') {
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'iptal';
+        cancel.addEventListener('click', async () => {
+          try {
+            await request(`/api/tasks/${encodeURIComponent(task.id)}/cancel`, {
+              method: 'POST'
+            });
+            await loadTasks();
+          } catch (e) {
+            notify(e.message);
           }
-          break;
+        });
+        item.append(cancel);
       }
-    } catch (error) {
-      notify(error.message);
-    }
-  });
 
-  async function initialize() {
-    connectTaskStream(renderTasks);
+      container.append(item);
+    });
 
-    try {
-      const profile = await loadProfile();
-      document.dispatchEvent(
-        new CustomEvent('vanta:profile', { detail: profile })
-      );
-    } catch (error) {
-      console.info('Oturum bilgisi alınamadı:', error.message);
-    }
+    const stats = data.stats || {};
+    setText('#statTotal', stats.total);
+    setText('#statDone', stats.done);
+    setText('#statActive', stats.active);
+    setText('#topQueue', `${stats.active || 0} active`);
+    setText('#sideActive', stats.active || 0);
+
+    document.dispatchEvent(
+      new CustomEvent('vanta:tasks', { detail: data })
+    );
   }
 
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/service-worker.js')
-        .catch(error => console.warn('Service worker:', error));
+  function setText(selector, value) {
+    const el = $(selector);
+    if (el && value !== undefined) el.textContent = value;
+  }
+
+  async function loadAnalytics() {
+    const data = await request('/api/analytics');
+    document.dispatchEvent(
+      new CustomEvent('vanta:analytics', { detail: data })
+    );
+    return data;
+  }
+
+  async function loadPresets() {
+    const data = await request('/api/presets');
+    renderPresets(data.presets || []);
+    return data;
+  }
+
+  function renderPresets(presets) {
+    const grid = $('#presetGrid');
+    if (!grid) return;
+
+    grid.replaceChildren();
+
+    presets.forEach(preset => {
+      const card = document.createElement('article');
+      card.className = 'preset-card';
+
+      const name = document.createElement('b');
+      name.textContent = preset.name;
+
+      const info = document.createElement('p');
+      info.textContent = `${preset.mode} · ${preset.quality} · ${preset.fps} FPS`;
+
+      const use = document.createElement('button');
+      use.textContent = 'uygula';
+      use.addEventListener('click', () => {
+        if ($('#mode')) $('#mode').value = preset.mode;
+        if ($('#quality')) $('#quality').value = preset.quality;
+        if ($('#fps')) $('#fps').value = preset.fps;
+        notify('preset uygulandı');
+      });
+
+      const remove = document.createElement('button');
+      remove.textContent = 'sil';
+      remove.addEventListener('click', async () => {
+        try {
+          await request(`/api/presets/${preset.id}`, { method: 'DELETE' });
+          await loadPresets();
+          notify('preset silindi');
+        } catch (e) {
+          notify(e.message);
+        }
+      });
+
+      card.append(name, info, use, remove);
+      grid.append(card);
     });
   }
 
+  async function loadLibrary() {
+    const data = await request('/api/storage/files');
+    const grid = $('#libraryGrid');
+    if (!grid) return data;
+
+    grid.replaceChildren();
+
+    data.files.forEach(file => {
+      const card = document.createElement('article');
+      card.className = 'library-item';
+
+      const name = document.createElement('b');
+      name.textContent = file.filename;
+
+      const size = document.createElement('p');
+      size.textContent = `${(file.size / 1024 / 1024).toFixed(2)} MB`;
+
+      const link = document.createElement('a');
+      link.href = '/download/' + encodeURIComponent(file.filename);
+      link.textContent = 'indir';
+
+      const remove = document.createElement('button');
+      remove.textContent = 'sil';
+      remove.addEventListener('click', async () => {
+        if (!confirm('bu dosya silinsin mi?')) return;
+        try {
+          await request(`/api/storage/files/${encodeURIComponent(file.filename)}`, {
+            method: 'DELETE'
+          });
+          await loadLibrary();
+          notify('dosya silindi');
+        } catch (e) {
+          notify(e.message);
+        }
+      });
+
+      card.append(name, size, link, remove);
+      grid.append(card);
+    });
+
+    return data;
+  }
+
+  async function loadStorage() {
+    const [summary, files] = await Promise.all([
+      request('/api/storage'),
+      request('/api/storage/files')
+    ]);
+
+    setText(
+      '#storageSummary',
+      `${summary.count || 0} dosya · ${(summary.library_bytes / 1024 / 1024).toFixed(2)} MB`
+    );
+
+    const container = $('#storageFiles');
+    if (container) {
+      container.replaceChildren();
+      files.files.forEach(file => {
+        const row = document.createElement('div');
+        row.textContent = `${file.filename} · ${(file.size / 1024 / 1024).toFixed(2)} MB`;
+        container.append(row);
+      });
+    }
+  }
+
+  async function saveSettings() {
+    const data = {
+      theme: $('#settingTheme')?.value || 'midnight',
+      accent: $('#settingAccent')?.value || 'violet',
+      default_mode: $('#settingMode')?.value || 'video',
+      default_quality: $('#settingQuality')?.value || 'best',
+      default_fps: $('#settingFps')?.value || 'best',
+      notifications: $('#settingNotifications')?.checked ? 'on' : 'off'
+    };
+
+    await request('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+
+    notify('ayarlar kaydedildi');
+  }
+
+  async function createPreset(form) {
+    const fd = new FormData(form);
+    await request('/api/presets', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: fd.get('name'),
+        mode: fd.get('mode'),
+        quality: fd.get('quality'),
+        fps: fd.get('fps')
+      })
+    });
+
+    form.reset();
+    await loadPresets();
+    notify('preset oluşturuldu');
+  }
+
+  function connectTaskStream() {
+    if (!('EventSource' in window)) return null;
+
+    const stream = new EventSource('/api/tasks/stream');
+    stream.onmessage = event => {
+      try {
+        renderTasks(JSON.parse(event.data));
+      } catch (e) {
+        console.warn('görev verisi okunamadı', e);
+      }
+    };
+
+    stream.onerror = () => {
+      console.warn('canlı görev bağlantısı yenileniyor');
+    };
+
+    return stream;
+  }
+
+  function switchView(name) {
+    $$('.view').forEach(view => {
+      view.classList.toggle('active', view.id === `view-${name}`);
+    });
+
+    $$('[data-view]').forEach(button => {
+      button.classList.toggle('active', button.dataset.view === name);
+    });
+
+    if (name === 'downloads' || name === 'dashboard') loadTasks().catch(e => notify(e.message));
+    if (name === 'library') loadLibrary().catch(e => notify(e.message));
+    if (name === 'analytics') loadAnalytics().catch(e => notify(e.message));
+    if (name === 'presets') loadPresets().catch(e => notify(e.message));
+    if (name === 'settings') loadStorage().catch(e => notify(e.message));
+  }
+
+  async function initialize() {
+    connectTaskStream();
+
+    $$('[data-view]').forEach(button => {
+      button.addEventListener('click', () => switchView(button.dataset.view));
+    });
+
+    $('#inspectBtn')?.addEventListener('click', async () => {
+      try {
+        await inspect();
+        notify('bağlantı analiz edildi');
+      } catch (e) {
+        notify(e.message);
+      }
+    });
+
+    $('#downloadBtn')?.addEventListener('click', async () => {
+      try {
+        await download();
+      } catch (e) {
+        notify(e.message);
+      }
+    });
+
+    $('#batchDownloadBtn')?.addEventListener('click', async () => {
+      try {
+        const urls = ($('#batchUrls')?.value || '').split(/\r?\n/);
+        await batchDownload(urls);
+      } catch (e) {
+        notify(e.message);
+      }
+    });
+
+    $('#presetForm')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        await createPreset(event.currentTarget);
+      } catch (e) {
+        notify(e.message);
+      }
+    });
+
+    $('#saveSettings')?.addEventListener('click', () => {
+      saveSettings().catch(e => notify(e.message));
+    });
+
+    $('#refreshLibrary')?.addEventListener('click', () => {
+      loadLibrary().catch(e => notify(e.message));
+    });
+
+    $('#refreshStorage')?.addEventListener('click', () => {
+      loadStorage().catch(e => notify(e.message));
+    });
+
+    $('#notifyBtn')?.addEventListener('click', async () => {
+      if (!('Notification' in window)) {
+        notify('tarayıcı bildirimleri desteklemiyor');
+        return;
+      }
+      const result = await Notification.requestPermission();
+      notify(`bildirim izni: ${result}`);
+    });
+
+    $('#logoutBtn')?.addEventListener('click', async () => {
+      try {
+        await request('/auth/logout', { method: 'POST' });
+        location.href = '/';
+      } catch (e) {
+        notify(e.message);
+      }
+    });
+
+    $('#clearDone')?.addEventListener('click', async () => {
+      try {
+        await request('/api/tasks/clear', { method: 'POST' });
+        await loadTasks();
+        notify('tamamlanan görevler temizlendi');
+      } catch (e) {
+        notify(e.message);
+      }
+    });
+
+    $('#checkSystem')?.addEventListener('click', async () => {
+      try {
+        const data = await request('/api/health');
+        setText('#systemInfo', JSON.stringify(data.dependencies || {}));
+      } catch (e) {
+        notify(e.message);
+      }
+    });
+
+    $('#librarySearch')?.addEventListener('input', event => {
+      const query = event.target.value.toLocaleLowerCase('tr');
+      $$('#libraryGrid article').forEach(card => {
+        card.hidden = !card.textContent.toLocaleLowerCase('tr').includes(query);
+      });
+    });
+
+    try {
+      await loadTasks();
+      await request('/api/me');
+    } catch (e) {
+      notify(e.message);
+    }
+  }
+
   window.VANTA = {
+    ...(window.VANTA || {}),
     request,
     inspect,
     download,
@@ -300,9 +517,8 @@
     loadTasks,
     loadAnalytics,
     loadPresets,
-    loadProfile,
-    mediaUrl,
-    downloadUrl,
+    loadLibrary,
+    loadStorage,
     connectTaskStream
   };
 
@@ -311,7 +527,5 @@
   } else {
     initialize();
   }
-
-  document.dispatchEvent(new Event('vanta:ready'));
 })();
     
