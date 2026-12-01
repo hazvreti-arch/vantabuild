@@ -1,432 +1,421 @@
+
 (() => {
   'use strict';
 
-  const $ = (selector, root = document) => root.querySelector(selector);
-  const allowedFps = new Set(['24', '25', '30', '50', '60', '100', '120', '144', '240']);
-  let inspected = null;
-  let busy = false;
-  let taskRequestBusy = false;
-  let toastTimer = null;
+  const $ = (id) => document.getElementById(id);
 
-  const csrf = () => window.VANTA?.csrf || '';
+  const state = {
+    inspected: null,
+    polling: false
+  };
 
-  function notify(message) {
-    const toast = $('#toast');
-    if (!toast) return;
-    toast.textContent = String(message || 'işlem tamamlanamadı');
-    toast.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove('show'), 3500);
-  }
-
-  async function request(url, options = {}) {
-    const method = (options.method || 'GET').toUpperCase();
-    const headers = { ...(options.headers || {}) };
-    if (options.body) headers['Content-Type'] = 'application/json';
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) headers['X-CSRF-Token'] = csrf();
+  const api = async (url, options = {}) => {
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': window.VANTA?.csrf || '',
+      ...(options.headers || {})
+    };
 
     let response;
+
     try {
       response = await fetch(url, {
         credentials: 'same-origin',
         ...options,
-        method,
         headers
       });
-    } catch (error) {
-      throw new Error('sunucuya bağlanılamadı. internet bağlantısını kontrol et.');
+    } catch {
+      throw new Error('Sunucuya bağlanılamadı. Render servisini kontrol et.');
     }
 
-    const contentType = response.headers.get('content-type') || '';
-    const data = contentType.includes('application/json')
-      ? await response.json().catch(() => ({}))
-      : {};
+    const data = await response.json().catch(() => ({}));
 
-    if (!response.ok) {
-      throw new Error(data.error || `sunucu hatası (${response.status})`);
+    if (!response.ok || data.ok === false) {
+      throw new Error(data.error || `Sunucu hatası: ${response.status}`);
     }
+
     return data;
-  }
+  };
 
-  function formatSize(bytes) {
-    const value = Number(bytes || 0);
-    if (value <= 0) return '';
+  const notify = (message) => {
+    const toast = $('toast');
+    if (!toast) return;
+
+    toast.textContent = message;
+    toast.style.display = 'block';
+
+    clearTimeout(notify.timer);
+    notify.timer = setTimeout(() => {
+      toast.style.display = 'none';
+    }, 3500);
+  };
+
+  const setNotice = (message, error = false) => {
+    const notice = $('engineNotice');
+    if (!notice) return;
+
+    notice.textContent = message;
+    notice.classList.toggle('hidden', !message);
+    notice.style.color = error ? '#ff7777' : '';
+  };
+
+  const setLoading = (button, loading, text) => {
+    if (!button) return;
+
+    button.disabled = loading;
+
+    const span = button.querySelector('span');
+    if (span && text) span.textContent = text;
+  };
+
+  const escapeHTML = (value) => String(value ?? '').replace(
+    /[&<>"']/g,
+    (char) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    })[char]
+  );
+
+  const formatBytes = (bytes) => {
+    const n = Number(bytes || 0);
+    if (!n) return 'boyut bilinmiyor';
+
     const units = ['B', 'KB', 'MB', 'GB'];
-    let amount = value;
-    let index = 0;
-    while (amount >= 1024 && index < units.length - 1) {
-      amount /= 1024;
-      index += 1;
-    }
-    return `${amount.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
-  }
+    const index = Math.min(
+      Math.floor(Math.log(n) / Math.log(1024)),
+      units.length - 1
+    );
 
-  function formatDuration(seconds) {
-    const value = Number(seconds || 0);
-    if (!value) return '';
-    const minutes = Math.floor(value / 60);
-    const remaining = Math.floor(value % 60);
+    return `${(n / Math.pow(1024, index)).toFixed(1)} ${units[index]}`;
+  };
+
+  const formatDuration = (seconds) => {
+    const n = Number(seconds || 0);
+    if (!n) return '';
+
+    const minutes = Math.floor(n / 60);
+    const remaining = Math.floor(n % 60);
+
     return `${minutes}:${String(remaining).padStart(2, '0')}`;
-  }
+  };
 
-  function setSelectOptions(select, options, selected) {
+  const populateSelect = (select, values, labelSuffix = '') => {
     if (!select) return;
-    select.replaceChildren();
-    options.forEach(option => {
-      const element = document.createElement('option');
-      element.value = option.value;
-      element.textContent = option.label;
-      select.append(element);
-    });
-    const available = options.some(option => option.value === String(selected));
-    select.value = available ? String(selected) : (options[0]?.value || 'best');
-  }
 
-  function availableFps(quality) {
-    if (!inspected || inspected.type === 'slideshow') return [];
-    const caps = inspected.capabilities || {};
-    const raw = quality === 'best'
-      ? (caps.best || inspected.fps_options || [])
-      : ((caps.qualities || {})[String(quality)] ||
-        inspected.resolutions?.find(item => String(item.height) === String(quality))?.fps || []);
-    return [...new Set(raw.map(value => String(Math.round(Number(value)))).filter(value => allowedFps.has(value)))]
-      .sort((a, b) => Number(b) - Number(a));
-  }
+    const previous = select.value;
+    select.innerHTML = '';
 
-  function updateFpsOptions(preferred = 'best') {
-    const fps = $('#fps');
-    if (!fps) return;
-    const values = availableFps($('#quality')?.value || 'best');
-    const options = [{ value: 'best', label: 'kaynak FPS' }, ...values.map(value => ({ value, label: `${value} FPS` }))];
-    setSelectOptions(fps, options, preferred);
-    fps.disabled = !inspected || inspected.type === 'slideshow' || options.length <= 1;
-  }
+    const best = document.createElement('option');
+    best.value = 'best';
+    best.textContent = labelSuffix === ' FPS'
+      ? 'Kaynak FPS'
+      : 'En iyi mevcut';
 
-  function updateQualityOptions(preferred = 'best') {
-    const quality = $('#quality');
-    if (!quality) return;
-    if (!inspected || inspected.type === 'slideshow') {
-      setSelectOptions(quality, [{ value: 'best', label: 'en iyi mevcut kalite' }], 'best');
-      quality.disabled = true;
-      updateFpsOptions('best');
+    select.appendChild(best);
+
+    [...new Set(values)]
+      .filter(Boolean)
+      .sort((a, b) => Number(b) - Number(a))
+      .forEach((value) => {
+        const option = document.createElement('option');
+        option.value = String(value);
+        option.textContent = `${value}${labelSuffix}`;
+        select.appendChild(option);
+      });
+
+    if ([...select.options].some((o) => o.value === previous)) {
+      select.value = previous;
+    }
+  };
+
+  const showSource = (data) => {
+    const card = $('sourceCard');
+    if (!card) return;
+
+    card.classList.remove('hidden');
+
+    if ($('sourceTitle')) {
+      $('sourceTitle').textContent = data.title || 'Medya';
+    }
+
+    const details = [
+      data.channel,
+      formatDuration(data.duration),
+      data.height ? `${data.height}p` : ''
+    ].filter(Boolean);
+
+    if ($('sourceDetails')) {
+      $('sourceDetails').textContent = details.join(' · ');
+    }
+
+    const image = $('sourceThumbnail');
+
+    if (image) {
+      if (data.thumbnail) {
+        image.src = data.thumbnail;
+        image.classList.remove('hidden');
+      } else {
+        image.removeAttribute('src');
+        image.classList.add('hidden');
+      }
+    }
+  };
+
+  const inspectMedia = async () => {
+    const input = $('urlInput');
+    const button = $('inspectBtn');
+    const url = input?.value.trim();
+
+    if (!url) {
+      notify('önce bağlantıyı yapıştır');
       return;
     }
 
-    const caps = inspected.capabilities?.qualities || {};
-    const heights = Object.keys(caps)
-      .filter(height => Array.isArray(caps[height]) && caps[height].length)
-      .map(Number)
-      .filter(height => Number.isFinite(height) && height > 0)
-      .sort((a, b) => b - a);
+    setLoading(button, true, 'Analiz ediliyor...');
+    setNotice('');
 
-    const options = [{ value: 'best', label: 'en iyi mevcut kalite' }];
-    heights.forEach(height => {
-      const label = height >= 2160 ? `${height}p · ${height === 2160 ? '4K' : 'yüksek çözünürlük'}`
-        : height >= 1440 ? `${height}p · 2K` : height >= 1080 ? `${height}p · Full HD`
-          : `${height}p`;
-      options.push({ value: String(height), label });
-    });
-    setSelectOptions(quality, options, preferred);
-    quality.disabled = options.length <= 1;
-    updateFpsOptions('best');
-  }
-
-  function renderInspection(result) {
-    inspected = result;
-    updateQualityOptions('best');
-
-    const card = $('#sourceCard');
-    const title = $('#sourceTitle');
-    const details = $('#sourceDetails');
-    const image = $('#sourceThumbnail');
-    if (!card || !title || !details) return;
-
-    title.textContent = result.title || 'bağlantı analiz edildi';
-    const parts = [];
-    if (result.channel) parts.push(result.channel);
-    if (result.duration) parts.push(formatDuration(result.duration));
-    if (result.type === 'slideshow' && result.image_count) parts.push(`${result.image_count} görsel`);
-    if (result.resolutions?.length) parts.push(`${result.resolutions.length} çözünürlük seçeneği`);
-    details.textContent = parts.join(' · ') || 'kaynak bilgisi alındı';
-
-    if (result.thumbnail) {
-      image.src = result.thumbnail;
-      image.classList.remove('hidden');
-      image.onerror = () => image.classList.add('hidden');
-    } else {
-      image.removeAttribute('src');
-      image.classList.add('hidden');
-    }
-    card.classList.remove('hidden');
-
-    const hint = $('#formatHint');
-    if (result.type === 'slideshow') {
-      hint.textContent = 'bu bağlantı görsel içerik. çözünürlük ve FPS seçimi bu kaynakta uygulanmıyor.';
-    } else if (result.resolutions?.length) {
-      hint.textContent = 'yalnızca bu kaynağın gerçekten sunduğu çözünürlük ve FPS seçenekleri gösteriliyor.';
-    } else {
-      hint.textContent = 'kaynak çözünürlük bilgisi vermedi. en iyi mevcut kalite seçeneğini kullan.';
-    }
-  }
-
-  async function inspectSource() {
-    const url = $('#urlInput')?.value.trim();
-    if (!url) throw new Error('önce video bağlantısını yapıştır');
-    const button = $('#inspectBtn');
-    button.disabled = true;
-    button.textContent = 'analiz ediliyor…';
     try {
-      const result = await request('/api/inspect', {
+      const data = await api('/api/inspect', {
         method: 'POST',
         body: JSON.stringify({ url })
       });
-      renderInspection(result);
-      notify('kalite seçenekleri hazır');
-      return result;
+
+      state.inspected = data;
+      showSource(data);
+
+      const capabilities = data.capabilities || {};
+      const qualityValues = Object.keys(capabilities.qualities || {})
+        .filter((value) => {
+          return (capabilities.qualities[value] || []).length > 0;
+        });
+
+      populateSelect($('quality'), qualityValues);
+
+      const selectedQuality = $('quality')?.value || 'best';
+      const fpsValues = selectedQuality === 'best'
+        ? (capabilities.best || [])
+        : (capabilities.qualities?.[selectedQuality] || []);
+
+      populateSelect($('fps'), fpsValues, ' FPS');
+
+      if ($('formatHint')) {
+        $('formatHint').textContent =
+          `${qualityValues.length} farklı kalite seçeneği bulundu.`;
+      }
+
+      notify('analiz tamamlandı');
+    } catch (error) {
+      state.inspected = null;
+      setNotice(error.message, true);
+      notify(error.message);
     } finally {
-      button.disabled = false;
-      button.textContent = 'kaliteyi bul';
+      setLoading(button, false, 'Analiz et');
     }
-  }
+  };
 
-  function statusLabel(status) {
-    return ({
-      queued: 'sırada',
-      running: 'indiriliyor',
-      retrying: 'yeniden deneniyor',
-      cancelling: 'iptal ediliyor',
-      cancelled: 'iptal edildi',
-      done: 'tamamlandı',
-      error: 'hata'
-    })[status] || status || 'bekliyor';
-  }
+  const submitDownload = async () => {
+    const button = $('downloadBtn');
+    const url = $('urlInput')?.value.trim();
 
-  function taskActionButton(label, action, id, className = '') {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = label;
-    button.dataset.action = action;
-    button.dataset.id = id;
-    if (className) button.className = className;
-    return button;
-  }
-
-  function renderTasks(data) {
-    const container = $('#taskList');
-    if (!container) return;
-    const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
-    container.replaceChildren();
-
-    if (!tasks.length) {
-      const empty = document.createElement('div');
-      empty.className = 'empty-state';
-      empty.textContent = 'henüz indirme yok';
-      container.append(empty);
-      return;
-    }
-
-    tasks.forEach(task => {
-      const item = document.createElement('article');
-      item.className = 'task';
-      item.dataset.status = task.status || '';
-
-      const top = document.createElement('div');
-      top.className = 'task-top';
-      const left = document.createElement('div');
-      left.style.minWidth = '0';
-
-      const title = document.createElement('strong');
-      title.className = 'task-title';
-      title.textContent = task.title || task.filename || 'video indiriliyor';
-      const url = document.createElement('span');
-      url.className = 'task-url';
-      url.textContent = task.url || '';
-      left.append(title, url);
-
-      const status = document.createElement('span');
-      status.className = 'task-status';
-      status.textContent = statusLabel(task.status);
-      top.append(left, status);
-      item.append(top);
-
-      const progress = document.createElement('div');
-      progress.className = 'progress';
-      const fill = document.createElement('span');
-      const percent = Math.max(0, Math.min(100, Number(task.progress || 0)));
-      fill.style.width = `${percent}%`;
-      progress.append(fill);
-      if (['queued', 'running', 'retrying', 'cancelling'].includes(task.status)) item.append(progress);
-
-      const meta = document.createElement('div');
-      meta.className = 'task-meta';
-      const metaParts = [];
-      if (percent > 0 && task.status !== 'done') metaParts.push(`${percent.toFixed(1)}%`);
-      if (task.resolution) metaParts.push(`${task.resolution}p`);
-      if (task.fps) metaParts.push(`${Math.round(Number(task.fps))} FPS`);
-      if (task.size_bytes) metaParts.push(formatSize(task.size_bytes));
-      if (task.speed) metaParts.push(`${formatSize(task.speed)}/s`);
-      if (task.eta) metaParts.push(`kalan ${Math.ceil(task.eta)} sn`);
-      if (!metaParts.length && task.status === 'running') metaParts.push('kaynak hazırlanıyor…');
-      meta.textContent = metaParts.join(' · ');
-      if (meta.textContent) item.append(meta);
-
-      if (task.error) {
-        const error = document.createElement('div');
-        error.className = 'task-error';
-        error.textContent = task.error;
-        item.append(error);
-      }
-
-      const actions = document.createElement('div');
-      actions.className = 'task-actions';
-      if (task.status === 'done' && task.filename) {
-        const link = document.createElement('a');
-        link.className = 'primary-link';
-        link.href = `/download/${encodeURIComponent(task.filename)}`;
-        link.textContent = 'dosyayı indir';
-        actions.append(link);
-      }
-      if (['queued', 'running', 'retrying'].includes(task.status)) {
-        actions.append(taskActionButton('iptal', 'cancel', task.id));
-      }
-      if (['error', 'cancelled'].includes(task.status)) {
-        actions.append(taskActionButton('tekrar dene', 'retry', task.id, 'primary-link'));
-      }
-      if (['done', 'error', 'cancelled'].includes(task.status)) {
-        actions.append(taskActionButton('kaldır', 'delete', task.id));
-      }
-      if (actions.childElementCount) item.append(actions);
-      container.append(item);
-    });
-  }
-
-  async function loadTasks() {
-    if (taskRequestBusy) return;
-    taskRequestBusy = true;
-    try {
-      const data = await request('/api/tasks');
-      renderTasks(data);
-    } finally {
-      taskRequestBusy = false;
-    }
-  }
-
-  async function submitDownload(event) {
-    event.preventDefault();
-    const url = $('#urlInput')?.value.trim();
     if (!url) {
-      notify('önce video bağlantısını yapıştır');
-      $('#urlInput')?.focus();
+      notify('bağlantı girmedin');
       return;
     }
-    if (busy) return;
-    busy = true;
-    const button = $('#downloadBtn');
-    const buttonText = $('#downloadBtnText');
-    button.disabled = true;
-    buttonText.textContent = 'kuyruğa ekleniyor…';
+
+    const mode = $('mode')?.value || 'video';
+    const quality = $('quality')?.value || 'best';
+    const fps = $('fps')?.value || 'best';
+
+    setLoading(button, true, 'Kuyruğa ekleniyor...');
+    setNotice('');
+
     try {
-      const payload = {
-        url,
-        mode: $('#mode')?.value || 'video',
-        quality: $('#quality')?.value || 'best',
-        fps: $('#fps')?.value || 'best',
-        preset: 'balanced',
-        allow_fallback: false
-      };
-      await request('/api/download', {
+      const data = await api('/api/download', {
         method: 'POST',
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          url,
+          mode,
+          quality,
+          fps,
+          preset: 'balanced',
+          allow_fallback: false
+        })
       });
+
+      notify(`indirme kuyruğa eklendi · ${data.id || ''}`);
       await loadTasks();
-      notify('indirme kuyruğa eklendi');
     } catch (error) {
+      setNotice(error.message, true);
       notify(error.message);
     } finally {
-      busy = false;
-      button.disabled = false;
-      buttonText.textContent = 'videoyu indir';
+      setLoading(button, false, 'İNDİRMEYİ BAŞLAT ↗');
     }
-  }
+  };
 
-  async function onTaskAction(event) {
-    const button = event.target.closest('button[data-action]');
-    if (!button) return;
-    const { action, id } = button.dataset;
-    if (!id) return;
-    button.disabled = true;
-    try {
-      if (action === 'cancel') {
-        await request(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
-      } else if (action === 'retry') {
-        await request(`/api/tasks/${encodeURIComponent(id)}/retry`, { method: 'POST' });
-      } else if (action === 'delete') {
-        await request(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const renderTasks = (tasks) => {
+    const list = $('taskList');
+    if (!list) return;
+
+    if (!Array.isArray(tasks) || tasks.length === 0) {
+      list.innerHTML = '<p class="hint">henüz indirme yok</p>';
+      return;
+    }
+
+    list.innerHTML = tasks.map((task) => {
+      const status = task.status || 'queued';
+      const progress = Math.max(
+        0,
+        Math.min(100, Number(task.progress || 0))
+      );
+
+      const title = escapeHTML(task.title || task.url || 'Medya');
+      const error = escapeHTML(task.error || '');
+      const id = escapeHTML(task.id || '');
+      const filename = task.filename
+        ? encodeURIComponent(task.filename)
+        : '';
+
+      let action = '';
+
+      if (status === 'done' && filename) {
+        action = `<a class="task-action" href="/download/${filename}">indir</a>`;
+      } else if (['error', 'cancelled'].includes(status)) {
+        action = `<button type="button" data-retry="${id}">tekrar dene</button>`;
+      } else if (['queued', 'running', 'retrying'].includes(status)) {
+        action = `<button type="button" data-cancel="${id}">iptal</button>`;
       }
+
+      return `
+        <article class="task-item">
+          <div class="task-info">
+            <strong>${title}</strong>
+            <small>${escapeHTML(status)} · ${progress.toFixed(0)}%</small>
+            ${error ? `<p class="task-error">${error}</p>` : ''}
+          </div>
+          <div class="task-progress">
+            <div style="width:${progress}%"></div>
+          </div>
+          <div class="task-actions">${action}</div>
+        </article>
+      `;
+    }).join('');
+  };
+
+  const loadTasks = async () => {
+    try {
+      const data = await api('/api/tasks', {
+        method: 'GET',
+        headers: {}
+      });
+
+      renderTasks(data.tasks || []);
+    } catch (error) {
+      setNotice(error.message, true);
+    }
+  };
+
+  const cancelTask = async (id) => {
+    try {
+      await api(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+
+      notify('görev iptal edildi');
       await loadTasks();
     } catch (error) {
       notify(error.message);
-    } finally {
-      button.disabled = false;
     }
-  }
+  };
 
-  async function checkDependencies() {
+  const retryTask = async (id) => {
     try {
-      const data = await request('/api/health');
-      const deps = data.dependencies || {};
-      const missing = [];
-      if (!deps.yt_dlp) missing.push('yt-dlp');
-      if (!deps.ffmpeg) missing.push('FFmpeg');
-      if (!deps.ffprobe) missing.push('ffprobe');
-      const notice = $('#engineNotice');
-      if (missing.length && notice) {
-        notice.textContent = `sunucuda eksik bileşen: ${missing.join(', ')}. video birleştirme veya kalite doğrulama bu yüzden başarısız olabilir.`;
-        notice.classList.remove('hidden');
+      await api(`/api/tasks/${encodeURIComponent(id)}/retry`, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+
+      notify('görev yeniden kuyruğa eklendi');
+      await loadTasks();
+    } catch (error) {
+      notify(error.message);
+    }
+  };
+
+  const clearTasks = async () => {
+    try {
+      await api('/api/tasks/clear', {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+
+      notify('tamamlanan görevler temizlendi');
+      await loadTasks();
+    } catch (error) {
+      notify(error.message);
+    }
+  };
+
+  const init = () => {
+    $('inspectBtn')?.addEventListener('click', inspectMedia);
+    $('downloadBtn')?.addEventListener('click', (event) => {
+      event.preventDefault();
+      submitDownload();
+    });
+
+    $('clearDone')?.addEventListener('click', clearTasks);
+
+    $('quality')?.addEventListener('change', () => {
+      const capabilities = state.inspected?.capabilities;
+      if (!capabilities) return;
+
+      const quality = $('quality').value;
+      const fps = quality === 'best'
+        ? (capabilities.best || [])
+        : (capabilities.qualities?.[quality] || []);
+
+      populateSelect($('fps'), fps, ' FPS');
+    });
+
+    $('mode')?.addEventListener('change', () => {
+      const buttonText = $('downloadBtn')?.querySelector('span');
+      if (buttonText) {
+        buttonText.textContent = $('mode').value === 'audio'
+          ? 'SESİ İNDİR'
+          : 'İNDİRMEYİ BAŞLAT ↗';
       }
-    } catch (_) {
-      // Task/download APIs will show their own actionable errors.
-    }
-  }
+    });
 
-  async function clearFinished() {
-    const button = $('#clearDone');
-    button.disabled = true;
-    try {
-      await request('/api/tasks/clear', { method: 'POST' });
-      await loadTasks();
-      notify('tamamlanan ve başarısız görevler temizlendi');
-    } catch (error) {
-      notify(error.message);
-    } finally {
-      button.disabled = false;
-    }
-  }
+    $('taskList')?.addEventListener('click', (event) => {
+      const retry = event.target.closest('[data-retry]');
+      const cancel = event.target.closest('[data-cancel]');
 
-  function initialize() {
-    $('#downloadForm')?.addEventListener('submit', submitDownload);
-    $('#inspectBtn')?.addEventListener('click', () => inspectSource().catch(error => notify(error.message)));
-    $('#taskList')?.addEventListener('click', onTaskAction);
-    $('#clearDone')?.addEventListener('click', clearFinished);
-    $('#quality')?.addEventListener('change', () => updateFpsOptions('best'));
-    $('#urlInput')?.addEventListener('keydown', event => {
+      if (retry) retryTask(retry.dataset.retry);
+      if (cancel) cancelTask(cancel.dataset.cancel);
+    });
+
+    $('urlInput')?.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        inspectSource().catch(error => notify(error.message));
+        inspectMedia();
       }
     });
 
-    loadTasks().catch(error => notify(error.message));
-    checkDependencies();
-    setInterval(() => {
-      if (!document.hidden) loadTasks().catch(() => {});
-    }, 3500);
-  }
+    loadTasks();
 
-  window.VANTA = { ...(window.VANTA || {}), request, inspect: inspectSource, loadTasks };
+    if (!state.polling) {
+      state.polling = true;
+      setInterval(loadTasks, 4000);
+    }
+  };
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initialize, { once: true });
+    document.addEventListener('DOMContentLoaded', init);
   } else {
-    initialize();
+    init();
   }
 })();
+    
