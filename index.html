@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="VANTA medya indirme merkezi">
+  <title>VANTA · Video İndir</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}?v=18">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="VANTA ana sayfa">
+      <span class="brand-mark">V</span>
+      <span class="brand-name">VANTA<small>MEDYA MERKEZİ</small></span>
+    </a>
+    <span class="guest-pill">misafir oturumu</span>
+  </header>
+
+  <main class="page">
+    <section class="intro">
+      <p class="eyebrow">VANTA DOWNLOAD</p>
+      <h1>videonu indir.</h1>
+      <p class="intro-copy">bağlantıyı yapıştır, kaynağın desteklediği kaliteyi seç ve indir.</p>
+    </section>
+
+    <section class="download-card" aria-labelledby="downloadHeading">
+      <h2 id="downloadHeading">yeni indirme</h2>
+      <form id="downloadForm">
+        <label class="field-label" for="urlInput">video bağlantısı</label>
+        <div class="url-row">
+          <input id="urlInput" type="url" inputmode="url" placeholder="https://..." autocomplete="url" required>
+          <button id="inspectBtn" class="button button-secondary" type="button">kaliteyi bul</button>
+        </div>
+
+        <div id="sourceCard" class="source-card hidden" aria-live="polite">
+          <img id="sourceThumbnail" alt="" class="source-thumb hidden">
+          <div class="source-info">
+            <strong id="sourceTitle"></strong>
+            <span id="sourceDetails"></span>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <label class="field-label" for="quality">video kalitesi
+            <select id="quality">
+              <option value="best">en iyi mevcut kalite</option>
+            </select>
+          </label>
+          <label class="field-label" for="fps">kare hızı
+            <select id="fps">
+              <option value="best">kaynak FPS</option>
+            </select>
+          </label>
+          <label class="field-label mode-field" for="mode">çıktı
+            <select id="mode">
+              <option value="video">video</option>
+              <option value="audio">MP3 ses</option>
+            </select>
+          </label>
+        </div>
+
+        <p id="formatHint" class="hint">en iyi mevcut kalite varsayılan olarak seçili. belirli bir çözünürlük için önce “kaliteyi bul”a bas.</p>
+        <button id="downloadBtn" class="button button-primary" type="submit">
+          <span id="downloadBtnText">videoyu indir</span>
+          <span aria-hidden="true">↓</span>
+        </button>
+        <div id="engineNotice" class="notice hidden" role="status"></div>
+      </form>
+    </section>
+
+    <section class="tasks-section" aria-labelledby="tasksHeading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">DOWNLOADS</p>
+          <h2 id="tasksHeading">indirmelerin</h2>
+        </div>
+        <button id="clearDone" class="text-button" type="button">tamamlananları temizle</button>
+      </div>
+      <div id="taskList" class="task-list" aria-live="polite">
+        <div class="empty-state">henüz indirme yok</div>
+      </div>
+    </section>
+
+    <p class="footnote">yalnızca indirme izniniz olan içerikleri kaydedin.</p>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script>
+    window.VANTA = {
+      csrf: {{ csrf|tojson }},
+      role: {{ role|tojson }},
+      user: {{ username|tojson }}
+    };
+  </script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=18" defer></script>
+</body>
+</html>
