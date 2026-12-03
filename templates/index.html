@@ -30,21 +30,18 @@
       box-shadow:0 0 12px #55d69a80;
     }
     .intro{text-align:center;margin-bottom:38px}
-    .tag{font-size:10px;letter-spacing:4px;color:#a88aff;font-weight:800}
-    h1{font-size:clamp(38px,8vw,58px);letter-spacing:-2.5px;margin:17px 0 12px}
+    h1{
+      font-size:clamp(38px,8vw,58px);
+      letter-spacing:-2.5px;margin:17px 0 12px;
+    }
     h1 span{color:#a58aff}
-    .intro p{font-size:14px;color:#858797;line-height:1.8}
     .panel{
       padding:25px;background:#111219;
       border:1px solid #252633;border-radius:23px;
       box-shadow:0 25px 80px #0005;
     }
-    .panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+    .panel-head{margin-bottom:20px}
     .panel-head h2{font-size:17px;margin:0}
-    .auto-badge{
-      font-size:10px;color:#b9a8ff;background:#8f72ff18;
-      border:1px solid #8f72ff40;padding:7px 10px;border-radius:20px;
-    }
     .url-input{
       width:100%;padding:17px 16px;border-radius:13px;
       background:#090a10;border:1px solid #292b39;
@@ -62,16 +59,10 @@
     }
     .primary:hover{transform:translateY(-1px)}
     .primary:disabled{opacity:.55;cursor:wait;transform:none}
-    .engine-info{
-      display:flex;justify-content:center;flex-wrap:wrap;
-      gap:9px;margin-top:17px;
+    .notice{
+      font-size:12px;color:#a9a0c8;
+      margin-top:14px;line-height:1.6;
     }
-    .engine-info span{
-      color:#9293a1;background:#191a24;
-      border:1px solid #292a37;border-radius:20px;
-      padding:7px 10px;font-size:10px;
-    }
-    .notice{font-size:12px;color:#a9a0c8;margin-top:14px;line-height:1.6}
     .hidden{display:none!important}
     .tasks{margin-top:32px}
     .tasks-head{
@@ -128,12 +119,14 @@
       font-size:12px;display:none;z-index:10;
       max-width:90%;text-align:center;
     }
-    footer{text-align:center;color:#50515f;font-size:10px;margin:45px 0 15px;letter-spacing:2px}
+    footer{
+      text-align:center;color:#50515f;font-size:10px;
+      margin:45px 0 15px;letter-spacing:2px;
+    }
     @media(max-width:520px){
       body{padding:18px 13px}
       header{margin:8px 0 70px}
       .panel{padding:19px}
-      .intro p{font-size:12px}
     }
   </style>
 </head>
@@ -147,16 +140,13 @@
   </header>
 
   <section class="intro">
-    <div class="tag">PERSONAL MEDIA CENTER</div>
     <h1>Medyanı <span>özgürleştir.</span></h1>
-    <p>Bağlantıyı yapıştır. Gerisini VANTA halletsin.</p>
   </section>
 
   <main>
     <section class="panel">
       <div class="panel-head">
         <h2>Yeni indirme</h2>
-        <span class="auto-badge">OTOMATİK MOD</span>
       </div>
 
       <input
@@ -171,12 +161,6 @@
       <button id="downloadBtn" class="primary">
         İNDİRMEYİ BAŞLAT ↗
       </button>
-
-      <div class="engine-info">
-        <span>✦ en yüksek kalite</span>
-        <span>✦ görüntü + ses</span>
-        <span>✦ hızlı motor</span>
-      </div>
 
       <div id="engineNotice" class="notice hidden"></div>
     </section>
@@ -205,6 +189,6 @@ window.VANTA = {
 };
 </script>
 
-<script src="/static/js/app.js?v=20"></script>
+<script src="/static/js/app.js?v=21"></script>
 </body>
 </html>
