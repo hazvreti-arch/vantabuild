@@ -5,68 +5,135 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#08090d">
-  <title>VANTA · Media Downloader</title>
+  <title>VANTA · Media Center</title>
 
   <style>
     *{box-sizing:border-box}
     body{
-      margin:0;background:#08090d;color:#f4f4f7;
-      font-family:Inter,Arial,sans-serif;min-height:100vh;
-      display:flex;justify-content:center;padding:24px 16px;
+      margin:0;min-height:100vh;padding:24px 16px;
+      background:#08090d;color:#f4f4f7;
+      font-family:Inter,Arial,sans-serif;
     }
-    .app{width:100%;max-width:760px}
-    header{display:flex;align-items:center;justify-content:space-between;margin:22px 0 85px}
+    button,input{font:inherit}
+    button{cursor:pointer}
+    .app{width:100%;max-width:760px;margin:auto}
+    header{
+      display:flex;justify-content:space-between;align-items:center;
+      margin:12px 0 90px;
+    }
     .brand{font-size:25px;font-weight:900;letter-spacing:5px}
     .brand span{color:#9b7bff}
-    .status{font-size:12px;color:#8c8d9b}
-    .status i{display:inline-block;width:7px;height:7px;background:#55d69a;border-radius:50%;margin-right:7px}
+    .status{font-size:11px;color:#9293a1}
+    .status i{
+      display:inline-block;width:7px;height:7px;border-radius:50%;
+      background:#55d69a;margin-right:8px;
+      box-shadow:0 0 12px #55d69a80;
+    }
     .intro{text-align:center;margin-bottom:38px}
-    .tag{color:#a88aff;font-size:11px;letter-spacing:3px;font-weight:800}
-    h1{font-size:clamp(34px,7vw,54px);margin:16px 0 12px;letter-spacing:-2px}
+    .tag{font-size:10px;letter-spacing:4px;color:#a88aff;font-weight:800}
+    h1{font-size:clamp(38px,8vw,58px);letter-spacing:-2.5px;margin:17px 0 12px}
     h1 span{color:#a58aff}
-    .intro p{color:#888a99;font-size:14px;line-height:1.7}
+    .intro p{font-size:14px;color:#858797;line-height:1.8}
     .panel{
-      background:#111219;border:1px solid #242532;
-      border-radius:22px;padding:24px;
+      padding:25px;background:#111219;
+      border:1px solid #252633;border-radius:23px;
       box-shadow:0 25px 80px #0005;
     }
-    .panel h2{font-size:17px;margin:0 0 20px}
-    .url-row{display:flex;gap:10px}
-    input,select{
+    .panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+    .panel-head h2{font-size:17px;margin:0}
+    .auto-badge{
+      font-size:10px;color:#b9a8ff;background:#8f72ff18;
+      border:1px solid #8f72ff40;padding:7px 10px;border-radius:20px;
+    }
+    .url-input{
+      width:100%;padding:17px 16px;border-radius:13px;
       background:#090a10;border:1px solid #292b39;
-      color:#fff;border-radius:12px;padding:15px;
-      outline:none;width:100%;font-size:14px;min-width:0;
+      color:white;outline:none;font-size:14px;
+      transition:border-color .2s;
     }
-    input:focus,select:focus{border-color:#9472ff}
-    button{
-      border:0;border-radius:12px;padding:14px 18px;
-      cursor:pointer;font-weight:800;white-space:nowrap;
+    .url-input:focus{border-color:#9472ff}
+    .url-input::placeholder{color:#666879}
+    .primary{
+      width:100%;margin-top:13px;padding:17px;
+      border:0;border-radius:13px;
+      background:linear-gradient(110deg,#7958e8,#a58aff);
+      color:white;font-size:13px;font-weight:900;
+      letter-spacing:1px;transition:opacity .2s,transform .2s;
     }
-    .ghost{background:#242333;color:#ddd}
-    .primary{background:#9472ff;color:#fff;width:100%;margin-top:18px}
-    .primary:hover{background:#a58aff}
-    .inspect{margin-top:15px;padding:16px;border:1px solid #292b39;border-radius:13px}
+    .primary:hover{transform:translateY(-1px)}
+    .primary:disabled{opacity:.55;cursor:wait;transform:none}
+    .engine-info{
+      display:flex;justify-content:center;flex-wrap:wrap;
+      gap:9px;margin-top:17px;
+    }
+    .engine-info span{
+      color:#9293a1;background:#191a24;
+      border:1px solid #292a37;border-radius:20px;
+      padding:7px 10px;font-size:10px;
+    }
+    .notice{font-size:12px;color:#a9a0c8;margin-top:14px;line-height:1.6}
     .hidden{display:none!important}
-    .controls{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:22px}
-    label{font-size:12px;color:#999aaa;display:flex;flex-direction:column;gap:9px}
-    .source-card{margin-top:18px}
-    .source-card img{width:100%;max-height:190px;object-fit:cover;border-radius:12px}
-    .source-card h3{font-size:15px}
-    .source-card p{font-size:12px;color:#9293a1}
-    .hint{font-size:12px;color:#8e90a0;margin-top:15px;line-height:1.6}
-    .notice{font-size:12px;color:#a9a0c8;margin-top:15px}
-    .tasks{margin-top:28px}
-    .tasks-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px}
-    .tasks h2{font-size:17px}
-    #taskList{display:grid;gap:10px}
-    .toast{position:fixed;bottom:25px;left:50%;transform:translateX(-50%);background:#292638;color:white;padding:13px 20px;border-radius:12px;display:none;z-index:10}
-    footer{text-align:center;color:#555766;font-size:11px;margin:45px 0 20px}
+    .tasks{margin-top:32px}
+    .tasks-head{
+      display:flex;align-items:center;
+      justify-content:space-between;margin-bottom:15px;
+    }
+    .tasks-head h2{font-size:17px;margin:0}
+    .ghost{
+      background:#20212c;border:1px solid #30313f;
+      color:#b8b9c5;padding:9px 12px;
+      border-radius:9px;font-size:11px;
+    }
+    #taskList{display:grid;gap:11px}
+    .task-item{
+      background:#111219;border:1px solid #252633;
+      border-radius:14px;padding:15px;
+    }
+    .task-info{display:flex;flex-direction:column;gap:7px;min-width:0}
+    .task-info strong{
+      font-size:13px;overflow-wrap:anywhere;
+      color:#e8e8ef;
+    }
+    .task-info small{font-size:11px;color:#9293a1}
+    .task-error{font-size:11px;color:#ff8585;margin:0;line-height:1.5}
+    .task-progress{
+      height:5px;background:#292a36;
+      border-radius:10px;overflow:hidden;margin-top:13px;
+    }
+    .task-progress div{
+      height:100%;background:linear-gradient(90deg,#7958e8,#b29aff);
+      border-radius:10px;transition:width .3s;
+    }
+    .task-actions{
+      display:flex;justify-content:flex-end;
+      gap:8px;margin-top:12px;
+    }
+    .task-action{
+      display:inline-block;text-decoration:none;
+      background:#29213e;color:#cbbcff;
+      padding:8px 13px;border-radius:9px;
+      font-size:11px;font-weight:800;
+    }
+    .task-actions button{
+      background:#242333;color:#ddd;
+      border:0;border-radius:9px;
+      padding:8px 12px;font-size:11px;
+    }
+    .hint{font-size:12px;color:#777989;text-align:center;padding:18px}
+    .toast{
+      position:fixed;bottom:24px;left:50%;
+      transform:translateX(-50%);
+      background:#292638;color:white;
+      padding:13px 18px;border-radius:12px;
+      font-size:12px;display:none;z-index:10;
+      max-width:90%;text-align:center;
+    }
+    footer{text-align:center;color:#50515f;font-size:10px;margin:45px 0 15px;letter-spacing:2px}
     @media(max-width:520px){
-      header{margin:10px 0 65px}
-      .panel{padding:18px}
-      .url-row{flex-direction:column}
-      .controls{grid-template-columns:1fr}
-      .intro p{font-size:13px}
+      body{padding:18px 13px}
+      header{margin:8px 0 70px}
+      .panel{padding:19px}
+      .intro p{font-size:12px}
     }
   </style>
 </head>
@@ -82,69 +149,46 @@
   <section class="intro">
     <div class="tag">PERSONAL MEDIA CENTER</div>
     <h1>Medyanı <span>özgürleştir.</span></h1>
-    <p>Bağlantıyı yapıştır. Kaynağın desteklediği kaliteyi seç.<br>İndirme işlemini başlat.</p>
+    <p>Bağlantıyı yapıştır. Gerisini VANTA halletsin.</p>
   </section>
 
   <main>
     <section class="panel">
-      <h2>Yeni indirme</h2>
-
-      <div class="url-row">
-        <input id="urlInput" type="url" placeholder="Medya bağlantısını buraya yapıştır..." autocomplete="off">
-        <button id="inspectBtn" class="ghost">Analiz et</button>
+      <div class="panel-head">
+        <h2>Yeni indirme</h2>
+        <span class="auto-badge">OTOMATİK MOD</span>
       </div>
 
-      <div id="sourceCard" class="inspect hidden">
-        <img id="sourceThumbnail" alt="Medya önizlemesi">
-        <h3 id="sourceTitle"></h3>
-        <p id="sourceDetails"></p>
+      <input
+        id="urlInput"
+        class="url-input"
+        type="url"
+        placeholder="Medya bağlantısını buraya yapıştır..."
+        autocomplete="off"
+        spellcheck="false"
+      >
+
+      <button id="downloadBtn" class="primary">
+        İNDİRMEYİ BAŞLAT ↗
+      </button>
+
+      <div class="engine-info">
+        <span>✦ en yüksek kalite</span>
+        <span>✦ görüntü + ses</span>
+        <span>✦ hızlı motor</span>
       </div>
 
-      <div class="controls">
-        <label>İçerik türü
-          <select id="mode">
-            <option value="video">Video</option>
-            <option value="audio">Ses</option>
-          </select>
-        </label>
-
-        <label>Kalite
-          <select id="quality">
-            <option value="best">En iyi mevcut</option>
-            <option value="2160">2160p</option>
-            <option value="1440">1440p</option>
-            <option value="1080">1080p</option>
-            <option value="720">720p</option>
-            <option value="480">480p</option>
-            <option value="360">360p</option>
-          </select>
-        </label>
-
-        <label>FPS
-          <select id="fps">
-            <option value="best">Kaynak FPS</option>
-            <option value="60">60 FPS</option>
-            <option value="50">50 FPS</option>
-            <option value="30">30 FPS</option>
-            <option value="25">25 FPS</option>
-            <option value="24">24 FPS</option>
-          </select>
-        </label>
-      </div>
-
-      <div id="formatHint" class="hint">Kalite seçenekleri kaynakta bulunan formatlara göre değişebilir.</div>
-
-      <button id="downloadBtn" class="primary">İNDİRMEYİ BAŞLAT ↗</button>
-
-      <div id="engineNotice" class="notice"></div>
+      <div id="engineNotice" class="notice hidden"></div>
     </section>
 
     <section class="tasks">
       <div class="tasks-head">
         <h2>İndirme geçmişi</h2>
-        <button id="clearDone" class="ghost">Temizle</button>
+        <button id="clearDone" class="ghost">Tamamlananları temizle</button>
       </div>
-      <div id="taskList"></div>
+      <div id="taskList">
+        <p class="hint">indirme geçmişi yükleniyor...</p>
+      </div>
     </section>
   </main>
 
@@ -161,6 +205,6 @@ window.VANTA = {
 };
 </script>
 
-<script src="/static/js/app.js?v=19"></script>
+<script src="/static/js/app.js?v=20"></script>
 </body>
 </html>
