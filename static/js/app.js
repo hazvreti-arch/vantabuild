@@ -5,8 +5,9 @@
   const $ = (id) => document.getElementById(id);
 
   const state = {
-    inspected: null,
-    polling: false
+    polling: false,
+    activeDownloads: new Set(),
+    autoDownloaded: new Set()
   };
 
   const api = async (url, options = {}) => {
@@ -59,15 +60,6 @@
     notice.style.color = error ? '#ff7777' : '';
   };
 
-  const setLoading = (button, loading, text) => {
-    if (!button) return;
-
-    button.disabled = loading;
-
-    const span = button.querySelector('span');
-    if (span && text) span.textContent = text;
-  };
-
   const escapeHTML = (value) => String(value ?? '').replace(
     /[&<>"']/g,
     (char) => ({
@@ -79,141 +71,20 @@
     })[char]
   );
 
-  const formatBytes = (bytes) => {
-    const n = Number(bytes || 0);
-    if (!n) return 'boyut bilinmiyor';
+  const startBrowserDownload = (filename, id) => {
+    if (!filename || !id || state.autoDownloaded.has(id)) return;
 
-    const units = ['B', 'KB', 'MB', 'GB'];
-    const index = Math.min(
-      Math.floor(Math.log(n) / Math.log(1024)),
-      units.length - 1
-    );
+    state.autoDownloaded.add(id);
 
-    return `${(n / Math.pow(1024, index)).toFixed(1)} ${units[index]}`;
-  };
+    const link = document.createElement('a');
+    link.href = `/download/${encodeURIComponent(filename)}`;
+    link.download = filename;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
 
-  const formatDuration = (seconds) => {
-    const n = Number(seconds || 0);
-    if (!n) return '';
-
-    const minutes = Math.floor(n / 60);
-    const remaining = Math.floor(n % 60);
-
-    return `${minutes}:${String(remaining).padStart(2, '0')}`;
-  };
-
-  const populateSelect = (select, values, labelSuffix = '') => {
-    if (!select) return;
-
-    const previous = select.value;
-    select.innerHTML = '';
-
-    const best = document.createElement('option');
-    best.value = 'best';
-    best.textContent = labelSuffix === ' FPS'
-      ? 'Kaynak FPS'
-      : 'En iyi mevcut';
-
-    select.appendChild(best);
-
-    [...new Set(values)]
-      .filter(Boolean)
-      .sort((a, b) => Number(b) - Number(a))
-      .forEach((value) => {
-        const option = document.createElement('option');
-        option.value = String(value);
-        option.textContent = `${value}${labelSuffix}`;
-        select.appendChild(option);
-      });
-
-    if ([...select.options].some((o) => o.value === previous)) {
-      select.value = previous;
-    }
-  };
-
-  const showSource = (data) => {
-    const card = $('sourceCard');
-    if (!card) return;
-
-    card.classList.remove('hidden');
-
-    if ($('sourceTitle')) {
-      $('sourceTitle').textContent = data.title || 'Medya';
-    }
-
-    const details = [
-      data.channel,
-      formatDuration(data.duration),
-      data.height ? `${data.height}p` : ''
-    ].filter(Boolean);
-
-    if ($('sourceDetails')) {
-      $('sourceDetails').textContent = details.join(' · ');
-    }
-
-    const image = $('sourceThumbnail');
-
-    if (image) {
-      if (data.thumbnail) {
-        image.src = data.thumbnail;
-        image.classList.remove('hidden');
-      } else {
-        image.removeAttribute('src');
-        image.classList.add('hidden');
-      }
-    }
-  };
-
-  const inspectMedia = async () => {
-    const input = $('urlInput');
-    const button = $('inspectBtn');
-    const url = input?.value.trim();
-
-    if (!url) {
-      notify('önce bağlantıyı yapıştır');
-      return;
-    }
-
-    setLoading(button, true, 'Analiz ediliyor...');
-    setNotice('');
-
-    try {
-      const data = await api('/api/inspect', {
-        method: 'POST',
-        body: JSON.stringify({ url })
-      });
-
-      state.inspected = data;
-      showSource(data);
-
-      const capabilities = data.capabilities || {};
-      const qualityValues = Object.keys(capabilities.qualities || {})
-        .filter((value) => {
-          return (capabilities.qualities[value] || []).length > 0;
-        });
-
-      populateSelect($('quality'), qualityValues);
-
-      const selectedQuality = $('quality')?.value || 'best';
-      const fpsValues = selectedQuality === 'best'
-        ? (capabilities.best || [])
-        : (capabilities.qualities?.[selectedQuality] || []);
-
-      populateSelect($('fps'), fpsValues, ' FPS');
-
-      if ($('formatHint')) {
-        $('formatHint').textContent =
-          `${qualityValues.length} farklı kalite seçeneği bulundu.`;
-      }
-
-      notify('analiz tamamlandı');
-    } catch (error) {
-      state.inspected = null;
-      setNotice(error.message, true);
-      notify(error.message);
-    } finally {
-      setLoading(button, false, 'Analiz et');
-    }
+    notify('indirme tamamlandı · dosya indiriliyor');
   };
 
   const submitDownload = async () => {
@@ -221,15 +92,18 @@
     const url = $('urlInput')?.value.trim();
 
     if (!url) {
-      notify('bağlantı girmedin');
+      notify('önce medya bağlantısını yapıştır');
+      $('urlInput')?.focus();
       return;
     }
 
-    const mode = $('mode')?.value || 'video';
-    const quality = $('quality')?.value || 'best';
-    const fps = $('fps')?.value || 'best';
+    if (!/^https?:\/\//i.test(url)) {
+      notify('geçerli bir bağlantı gir');
+      return;
+    }
 
-    setLoading(button, true, 'Kuyruğa ekleniyor...');
+    button.disabled = true;
+    button.textContent = 'İNDİRME KUYRUĞUNA EKLENİYOR...';
     setNotice('');
 
     try {
@@ -237,21 +111,30 @@
         method: 'POST',
         body: JSON.stringify({
           url,
-          mode,
-          quality,
-          fps,
-          preset: 'balanced',
+          mode: 'video',
+          quality: 'best',
+          fps: 'best',
+          preset: 'fast',
           allow_fallback: false
         })
       });
 
-      notify(`indirme kuyruğa eklendi · ${data.id || ''}`);
+      if (!data.id) {
+        throw new Error('Sunucu görev kimliği döndürmedi.');
+      }
+
+      state.activeDownloads.add(String(data.id));
+
+      notify('indirme kuyruğa eklendi');
+      $('urlInput').value = '';
+
       await loadTasks();
     } catch (error) {
       setNotice(error.message, true);
       notify(error.message);
     } finally {
-      setLoading(button, false, 'İNDİRMEYİ BAŞLAT ↗');
+      button.disabled = false;
+      button.textContent = 'İNDİRMEYİ BAŞLAT ↗';
     }
   };
 
@@ -274,25 +157,33 @@
       const title = escapeHTML(task.title || task.url || 'Medya');
       const error = escapeHTML(task.error || '');
       const id = escapeHTML(task.id || '');
-      const filename = task.filename
-        ? encodeURIComponent(task.filename)
-        : '';
+      const filename = task.filename || '';
 
       let action = '';
 
       if (status === 'done' && filename) {
-        action = `<a class="task-action" href="/download/${filename}">indir</a>`;
+        action = `<a class="task-action" href="/download/${encodeURIComponent(filename)}">tekrar indir</a>`;
       } else if (['error', 'cancelled'].includes(status)) {
         action = `<button type="button" data-retry="${id}">tekrar dene</button>`;
-      } else if (['queued', 'running', 'retrying'].includes(status)) {
+      } else if (['queued', 'running', 'retrying', 'cancelling'].includes(status)) {
         action = `<button type="button" data-cancel="${id}">iptal</button>`;
       }
+
+      const statusLabels = {
+        queued: 'kuyrukta',
+        running: 'indiriliyor',
+        retrying: 'yeniden deneniyor',
+        cancelling: 'iptal ediliyor',
+        done: 'tamamlandı',
+        error: 'hata',
+        cancelled: 'iptal edildi'
+      };
 
       return `
         <article class="task-item">
           <div class="task-info">
             <strong>${title}</strong>
-            <small>${escapeHTML(status)} · ${progress.toFixed(0)}%</small>
+            <small>${statusLabels[status] || escapeHTML(status)} · ${progress.toFixed(0)}%</small>
             ${error ? `<p class="task-error">${error}</p>` : ''}
           </div>
           <div class="task-progress">
@@ -311,7 +202,31 @@
         headers: {}
       });
 
-      renderTasks(data.tasks || []);
+      const tasks = data.tasks || [];
+
+      for (const task of tasks) {
+        const id = String(task.id || '');
+
+        if (
+          id &&
+          task.status === 'done' &&
+          task.filename &&
+          state.activeDownloads.has(id) &&
+          !state.autoDownloaded.has(id)
+        ) {
+          startBrowserDownload(task.filename, id);
+          state.activeDownloads.delete(id);
+        }
+
+        if (
+          id &&
+          ['error', 'cancelled'].includes(task.status)
+        ) {
+          state.activeDownloads.delete(id);
+        }
+      }
+
+      renderTasks(tasks);
     } catch (error) {
       setNotice(error.message, true);
     }
@@ -324,6 +239,7 @@
         body: JSON.stringify({})
       });
 
+      state.activeDownloads.delete(String(id));
       notify('görev iptal edildi');
       await loadTasks();
     } catch (error) {
@@ -333,10 +249,14 @@
 
   const retryTask = async (id) => {
     try {
-      await api(`/api/tasks/${encodeURIComponent(id)}/retry`, {
+      const data = await api(`/api/tasks/${encodeURIComponent(id)}/retry`, {
         method: 'POST',
         body: JSON.stringify({})
       });
+
+      if (data.id) {
+        state.activeDownloads.add(String(data.id));
+      }
 
       notify('görev yeniden kuyruğa eklendi');
       await loadTasks();
@@ -360,34 +280,16 @@
   };
 
   const init = () => {
-    $('inspectBtn')?.addEventListener('click', inspectMedia);
-    $('downloadBtn')?.addEventListener('click', (event) => {
-      event.preventDefault();
-      submitDownload();
+    $('downloadBtn')?.addEventListener('click', submitDownload);
+
+    $('urlInput')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitDownload();
+      }
     });
 
     $('clearDone')?.addEventListener('click', clearTasks);
-
-    $('quality')?.addEventListener('change', () => {
-      const capabilities = state.inspected?.capabilities;
-      if (!capabilities) return;
-
-      const quality = $('quality').value;
-      const fps = quality === 'best'
-        ? (capabilities.best || [])
-        : (capabilities.qualities?.[quality] || []);
-
-      populateSelect($('fps'), fps, ' FPS');
-    });
-
-    $('mode')?.addEventListener('change', () => {
-      const buttonText = $('downloadBtn')?.querySelector('span');
-      if (buttonText) {
-        buttonText.textContent = $('mode').value === 'audio'
-          ? 'SESİ İNDİR'
-          : 'İNDİRMEYİ BAŞLAT ↗';
-      }
-    });
 
     $('taskList')?.addEventListener('click', (event) => {
       const retry = event.target.closest('[data-retry]');
@@ -397,18 +299,11 @@
       if (cancel) cancelTask(cancel.dataset.cancel);
     });
 
-    $('urlInput')?.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        inspectMedia();
-      }
-    });
-
     loadTasks();
 
     if (!state.polling) {
       state.polling = true;
-      setInterval(loadTasks, 4000);
+      setInterval(loadTasks, 3000);
     }
   };
 
@@ -418,4 +313,3 @@
     init();
   }
 })();
-    
