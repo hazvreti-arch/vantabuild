@@ -80,6 +80,7 @@
     link.href = `/download/${encodeURIComponent(filename)}`;
     link.download = filename;
     link.rel = 'noopener';
+
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -89,11 +90,12 @@
 
   const submitDownload = async () => {
     const button = $('downloadBtn');
-    const url = $('urlInput')?.value.trim();
+    const input = $('urlInput');
+    const url = input?.value.trim();
 
     if (!url) {
       notify('önce medya bağlantısını yapıştır');
-      $('urlInput')?.focus();
+      input?.focus();
       return;
     }
 
@@ -103,8 +105,8 @@
     }
 
     button.disabled = true;
-    button.textContent = 'İNDİRME KUYRUĞUNA EKLENİYOR...';
-    setNotice('');
+    button.textContent = 'İŞLEM BAŞLATILIYOR...';
+    setNotice('bağlantı arka planda inceleniyor...');
 
     try {
       const data = await api('/api/download', {
@@ -112,9 +114,17 @@
         body: JSON.stringify({
           url,
           mode: 'video',
+
+          // Sabit çözünürlük yok.
+          // Kaynağın sunduğu en iyi video ve ses seçilir.
           quality: 'best',
           fps: 'best',
+
+          // Hızlı indirme profili.
           preset: 'fast',
+
+          // Sabit kaliteye zorlamadığımız için çözünürlük
+          // düşürme veya belirli bir kaliteyi dayatma yok.
           allow_fallback: false
         })
       });
@@ -125,8 +135,9 @@
 
       state.activeDownloads.add(String(data.id));
 
-      notify('indirme kuyruğa eklendi');
-      $('urlInput').value = '';
+      input.value = '';
+      setNotice('kaynak analiz ediliyor ve uygun en iyi kalite hazırlanıyor...');
+      notify('indirme göreve eklendi');
 
       await loadTasks();
     } catch (error) {
@@ -169,26 +180,38 @@
         action = `<button type="button" data-cancel="${id}">iptal</button>`;
       }
 
-      const statusLabels = {
-        queued: 'kuyrukta',
-        running: 'indiriliyor',
-        retrying: 'yeniden deneniyor',
-        cancelling: 'iptal ediliyor',
-        done: 'tamamlandı',
-        error: 'hata',
-        cancelled: 'iptal edildi'
-      };
+      let statusText = status;
+
+      if (status === 'queued') {
+        statusText = 'kuyrukta';
+      } else if (status === 'running' && progress === 0) {
+        statusText = 'kaynak analiz ediliyor';
+      } else if (status === 'running') {
+        statusText = 'indiriliyor';
+      } else if (status === 'retrying') {
+        statusText = 'yeniden deneniyor';
+      } else if (status === 'cancelling') {
+        statusText = 'iptal ediliyor';
+      } else if (status === 'done') {
+        statusText = 'tamamlandı';
+      } else if (status === 'error') {
+        statusText = 'hata';
+      } else if (status === 'cancelled') {
+        statusText = 'iptal edildi';
+      }
 
       return `
         <article class="task-item">
           <div class="task-info">
             <strong>${title}</strong>
-            <small>${statusLabels[status] || escapeHTML(status)} · ${progress.toFixed(0)}%</small>
+            <small>${statusText} · ${progress.toFixed(0)}%</small>
             ${error ? `<p class="task-error">${error}</p>` : ''}
           </div>
+
           <div class="task-progress">
             <div style="width:${progress}%"></div>
           </div>
+
           <div class="task-actions">${action}</div>
         </article>
       `;
@@ -241,6 +264,7 @@
 
       state.activeDownloads.delete(String(id));
       notify('görev iptal edildi');
+
       await loadTasks();
     } catch (error) {
       notify(error.message);
